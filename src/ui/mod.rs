@@ -1,6 +1,7 @@
 pub mod buttons;
 pub mod grid;
 pub mod header;
+pub mod help;
 pub mod layout;
 pub mod modals;
 pub mod selectors;
@@ -16,6 +17,7 @@ pub fn render(f: &mut Frame, app: &App) {
     grid::render(f, r.grid, app);
     buttons::render(f, r.buttons, app);
     status::render(f, r.status, app);
+    help::render(f, r.help, app);
     modals::render(f, f.area(), app);
 }
 
