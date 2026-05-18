@@ -1,3 +1,4 @@
+mod db;
 mod error;
 
 use clap::Parser;
