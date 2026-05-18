@@ -1,5 +1,6 @@
 pub mod buttons;
 pub mod create;
+pub mod delete;
 pub mod edit;
 pub mod focus;
 pub mod response;
@@ -71,6 +72,8 @@ pub fn apply_action(app: &mut App, action: Action, gen: &ReqIdGen) -> Vec<SideEf
         Press(b) => buttons::press(app, b, gen, &mut fx),
         ResolveSavePrompt { save } => resolve_save_prompt(app, save, gen, &mut fx),
         CreateRow => create::request_create(app, gen, &mut fx),
+        DeleteRow => delete::request_delete(app, gen, &mut fx),
+        ResolveDeleteConfirm { confirm } => delete::resolve_confirm(app, confirm, gen, &mut fx),
     }
     fx
 }

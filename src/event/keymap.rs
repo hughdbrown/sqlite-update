@@ -40,6 +40,13 @@ fn translate_modal(app: &App, key: KeyEvent) -> Action {
             (KeyCode::Enter, _) => ConfirmModal,
             _ => None,
         },
+        Modal::DeleteConfirm { .. } => match (key.code, key.modifiers) {
+            (KeyCode::Char('y') | KeyCode::Char('Y'), _) => ResolveDeleteConfirm { confirm: true },
+            (KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc, _) => {
+                ResolveDeleteConfirm { confirm: false }
+            }
+            _ => None,
+        },
         Modal::Fatal(_) => Quit,
         Modal::None => None,
     }
@@ -48,6 +55,7 @@ fn translate_modal(app: &App, key: KeyEvent) -> Action {
 fn translate_normal(app: &App, key: KeyEvent) -> Action {
     use Action::*;
     match (key.code, key.modifiers) {
+        (KeyCode::Char('d'), KeyModifiers::CONTROL) => DeleteRow,
         (KeyCode::Char('n'), KeyModifiers::CONTROL) => CreateRow,
         (KeyCode::Char('c'), KeyModifiers::CONTROL)
         | (KeyCode::Char('q'), KeyModifiers::CONTROL) => Quit,
@@ -196,6 +204,31 @@ mod tests {
         assert_eq!(
             translate(&app(), k(KeyCode::Char('n'), KeyModifiers::CONTROL)),
             Action::CreateRow
+        );
+    }
+    #[test]
+    fn ctrl_d_in_normal_mode_deletes_row() {
+        assert_eq!(
+            translate(&app(), k(KeyCode::Char('d'), KeyModifiers::CONTROL)),
+            Action::DeleteRow
+        );
+    }
+    #[test]
+    fn y_in_delete_confirm_confirms() {
+        let mut a = app();
+        a.modal = Modal::DeleteConfirm { rowid: 1 };
+        assert_eq!(
+            translate(&a, k(KeyCode::Char('y'), KeyModifiers::NONE)),
+            Action::ResolveDeleteConfirm { confirm: true }
+        );
+    }
+    #[test]
+    fn n_in_delete_confirm_cancels() {
+        let mut a = app();
+        a.modal = Modal::DeleteConfirm { rowid: 1 };
+        assert_eq!(
+            translate(&a, k(KeyCode::Char('n'), KeyModifiers::NONE)),
+            Action::ResolveDeleteConfirm { confirm: false }
         );
     }
 }

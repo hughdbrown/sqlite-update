@@ -11,6 +11,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
         Modal::None => {}
         Modal::TablePicker { highlighted } => render_table_picker(f, area, app, *highlighted),
         Modal::SavePrompt { .. } => render_save_prompt(f, area),
+        Modal::DeleteConfirm { rowid } => render_delete_confirm(f, area, *rowid),
         Modal::Fatal(msg) => render_fatal(f, area, msg),
     }
 }
@@ -63,6 +64,22 @@ fn render_save_prompt(f: &mut Frame, area: Rect) {
             Block::default()
                 .borders(Borders::ALL)
                 .title("Unsaved changes"),
+        ),
+        rect,
+    );
+}
+
+fn render_delete_confirm(f: &mut Frame, area: Rect, rowid: i64) {
+    let rect = centered(area, 60, 5);
+    f.render_widget(Clear, rect);
+    f.render_widget(
+        Paragraph::new(format!(
+            "Delete row {rowid} with unsaved edits?  [Y]es  [N]o"
+        ))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title("Confirm delete"),
         ),
         rect,
     );

@@ -94,6 +94,11 @@ pub enum DbRequest {
         table: String,
         values: Vec<(String, Value)>,
     },
+    Delete {
+        req_id: u64,
+        table: String,
+        rowid: i64,
+    },
     Shutdown,
 }
 
@@ -121,6 +126,11 @@ pub enum DbResponse {
     InsertResult {
         req_id: u64,
         result: Result<i64, String>,
+    },
+    DeleteResult {
+        req_id: u64,
+        rowid: i64,
+        result: Result<(), String>,
     },
     Error {
         req_id: u64,

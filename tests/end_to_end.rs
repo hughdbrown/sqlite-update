@@ -217,6 +217,75 @@ fn e2e_create_row_from_filter() {
 }
 
 #[test]
+fn e2e_delete_clean_row_immediate() {
+    let (db_file, verify_conn) = create_db();
+    let (h, mut app, gen, state) = bootstrap(db_file.path());
+    drain_until(&mut app, &h, &state, &gen, |a| !a.rows.is_empty());
+    assert_eq!(app.rows.len(), 3);
+
+    // Focus on row 1 (Bob).
+    app.focus = Focus::Grid { row: 1, col: 1 };
+    let bob_rowid = app.rows[1].rowid;
+
+    let fx = apply_action(&mut app, Action::DeleteRow, &gen);
+    dispatch(&h, fx);
+
+    // Should be no modal — clean row deletes immediately.
+    assert!(matches!(app.modal, Modal::None));
+
+    drain_until(&mut app, &h, &state, &gen, |a| a.rows.len() == 2);
+    let count: i64 = verify_conn
+        .query_row(
+            &format!("SELECT count(*) FROM users WHERE id = {bob_rowid}"),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    h.tx_req.send(DbRequest::Shutdown).ok();
+}
+
+#[test]
+fn e2e_delete_dirty_row_with_confirm() {
+    let (db_file, verify_conn) = create_db();
+    let (h, mut app, gen, state) = bootstrap(db_file.path());
+    drain_until(&mut app, &h, &state, &gen, |a| !a.rows.is_empty());
+
+    // Dirty row 0 (Alice).
+    app.focus = Focus::Grid { row: 0, col: 1 };
+    apply_action(&mut app, Action::EnterEdit, &gen);
+    apply_action(&mut app, Action::InsertChar('!'), &gen);
+    apply_action(&mut app, Action::CommitEdit, &gen);
+    assert_eq!(app.dirty.dirty_count(), 1);
+    let alice_rowid = app.rows[0].rowid;
+
+    // Ctrl-D should open the confirm modal, not fire a DELETE yet.
+    let fx = apply_action(&mut app, Action::DeleteRow, &gen);
+    assert!(fx.is_empty(), "no db request until confirmed");
+    assert!(matches!(app.modal, Modal::DeleteConfirm { rowid } if rowid == alice_rowid));
+
+    // Confirm.
+    let fx = apply_action(
+        &mut app,
+        Action::ResolveDeleteConfirm { confirm: true },
+        &gen,
+    );
+    dispatch(&h, fx);
+    drain_until(&mut app, &h, &state, &gen, |a| a.rows.len() == 2);
+
+    let count: i64 = verify_conn
+        .query_row(
+            &format!("SELECT count(*) FROM users WHERE id = {alice_rowid}"),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(app.dirty.dirty_count(), 0, "dirty entry dropped");
+    h.tx_req.send(DbRequest::Shutdown).ok();
+}
+
+#[test]
 fn e2e_save_rollback_preserves_all_rows() {
     let (db_file, verify_conn) = create_db();
     let (h, mut app, gen, state) = bootstrap(db_file.path());

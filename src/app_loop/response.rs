@@ -1,6 +1,6 @@
 use crate::app_loop::SideEffect;
 use crate::db::request::*;
-use crate::model::app::{App, StatusLevel};
+use crate::model::app::{App, Focus, StatusLevel};
 use crate::model::column_order;
 use crate::persist::state::State;
 
@@ -66,6 +66,17 @@ pub fn apply_db_response(
             }
             app.rows = rows;
             app.render_start = 0;
+            // Clamp grid focus if rows shrank past the focused row.
+            if let Focus::Grid { row, col } = app.focus {
+                if app.rows.is_empty() {
+                    app.focus = Focus::TablePicker;
+                } else if row >= app.rows.len() {
+                    app.focus = Focus::Grid {
+                        row: app.rows.len() - 1,
+                        col,
+                    };
+                }
+            }
         }
         DbResponse::SaveResult { result, .. } => {
             app.saving = false;
@@ -112,6 +123,37 @@ pub fn apply_db_response(
                 }
             }
         }
+        DbResponse::DeleteResult { rowid, result, .. } => {
+            match result {
+                Ok(()) => {
+                    // Drop any dirty entry for the deleted row (idempotent if already clean).
+                    let cols_dirty: Vec<usize> = (0..app.columns.len())
+                        .filter(|c| app.dirty.get(rowid, *c).is_some())
+                        .collect();
+                    for c in cols_dirty {
+                        app.dirty.clear_cell(rowid, c);
+                    }
+                    if let Some(table) = app.current_table.clone() {
+                        let cols: Vec<String> =
+                            app.columns.iter().map(|c| c.name.clone()).collect();
+                        let req_id = gen.next();
+                        app.latest_filter_req = req_id;
+                        fx.push(SideEffect::DbRequest(DbRequest::FilterQuery {
+                            req_id,
+                            epoch: app.epoch,
+                            table,
+                            columns: cols,
+                            selectors: app.selectors.clone(),
+                        }));
+                        app.status_msg =
+                            Some(("Row deleted.".into(), crate::model::app::StatusLevel::Info));
+                    }
+                }
+                Err(msg) => {
+                    app.status_msg = Some((msg, crate::model::app::StatusLevel::Error));
+                }
+            }
+        }
         DbResponse::Error { msg, .. } => {
             app.status_msg = Some((msg, StatusLevel::Error));
         }
@@ -122,7 +164,7 @@ pub fn apply_db_response(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::app::App;
+    use crate::model::app::{App, Focus};
 
     #[test]
     fn schema_applies_persisted_order() {
@@ -286,6 +328,116 @@ mod tests {
             a.status_msg,
             Some((_, crate::model::app::StatusLevel::Error))
         ));
+    }
+
+    #[test]
+    fn delete_ok_clears_dirty_and_refires_filter() {
+        let mut a = App::new("/tmp/x.db".into());
+        a.current_table = Some("users".into());
+        a.columns = vec![ColumnMeta {
+            name: "name".into(),
+            declared_type: "TEXT".into(),
+            kind: ColumnKind::Text,
+            notnull: false,
+            pk_index: 0,
+        }];
+        a.dirty.set(10, 0, Value::Text("X".into()));
+        assert_eq!(a.dirty.dirty_count(), 1);
+        let gen = ReqIdGen::new();
+        let fx = apply_db_response(
+            &mut a,
+            &State::default(),
+            "",
+            DbResponse::DeleteResult {
+                req_id: 0,
+                rowid: 10,
+                result: Ok(()),
+            },
+            &gen,
+        );
+        assert_eq!(a.dirty.dirty_count(), 0);
+        assert!(fx
+            .iter()
+            .any(|f| matches!(f, SideEffect::DbRequest(DbRequest::FilterQuery { .. }))));
+        assert!(matches!(
+            a.status_msg,
+            Some((_, crate::model::app::StatusLevel::Info))
+        ));
+    }
+
+    #[test]
+    fn delete_error_sets_red_status() {
+        let mut a = App::new("/tmp/x.db".into());
+        let gen = ReqIdGen::new();
+        let _ = apply_db_response(
+            &mut a,
+            &State::default(),
+            "",
+            DbResponse::DeleteResult {
+                req_id: 0,
+                rowid: 1,
+                result: Err("foreign key constraint failed".into()),
+            },
+            &gen,
+        );
+        assert!(matches!(
+            a.status_msg,
+            Some((_, crate::model::app::StatusLevel::Error))
+        ));
+    }
+
+    #[test]
+    fn filter_result_clamps_out_of_range_grid_focus() {
+        let mut a = App::new("/tmp/x.db".into());
+        a.current_table = Some("users".into());
+        a.focus = Focus::Grid { row: 5, col: 0 };
+        a.latest_filter_req = 1;
+        let gen = ReqIdGen::new();
+        let _ = apply_db_response(
+            &mut a,
+            &State::default(),
+            "",
+            DbResponse::FilterResult {
+                req_id: 1,
+                epoch: 0,
+                rows: vec![
+                    Row {
+                        rowid: 1,
+                        values: vec![],
+                    },
+                    Row {
+                        rowid: 2,
+                        values: vec![],
+                    },
+                ],
+            },
+            &gen,
+        );
+        match a.focus {
+            Focus::Grid { row: 1, col: 0 } => {} // clamped to last row
+            other => panic!("expected row clamped to 1, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn filter_result_empty_drops_focus_to_table_picker() {
+        let mut a = App::new("/tmp/x.db".into());
+        a.current_table = Some("users".into());
+        a.focus = Focus::Grid { row: 0, col: 0 };
+        a.latest_filter_req = 1;
+        let gen = ReqIdGen::new();
+        let _ = apply_db_response(
+            &mut a,
+            &State::default(),
+            "",
+            DbResponse::FilterResult {
+                req_id: 1,
+                epoch: 0,
+                rows: vec![],
+            },
+            &gen,
+        );
+        assert_eq!(a.focus, Focus::TablePicker);
     }
 
     #[test]

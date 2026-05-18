@@ -70,6 +70,13 @@ fn run(conn: Connection, rx: Receiver<DbRequest>, tx: Sender<DbResponse>) {
             } => {
                 handle_insert(&tx, &conn, req_id, &table, &values);
             }
+            DbRequest::Delete {
+                req_id,
+                table,
+                rowid,
+            } => {
+                handle_delete(&tx, &conn, req_id, &table, rowid);
+            }
         }
     }
 }
@@ -189,6 +196,21 @@ fn handle_insert(
         .map(|_| conn.last_insert_rowid())
         .map_err(|e| e.to_string());
     let _ = tx.send(DbResponse::InsertResult { req_id, result });
+}
+
+fn handle_delete(tx: &Sender<DbResponse>, conn: &Connection, req_id: u64, table: &str, rowid: i64) {
+    let (sql, params) = query::build_delete_sql(table, rowid);
+    let params_refs: Vec<&dyn rusqlite::ToSql> =
+        params.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
+    let result = conn
+        .execute(&sql, params_refs.as_slice())
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+    let _ = tx.send(DbResponse::DeleteResult {
+        req_id,
+        rowid,
+        result,
+    });
 }
 
 fn from_sql_value(v: rusqlite::types::Value) -> Value {

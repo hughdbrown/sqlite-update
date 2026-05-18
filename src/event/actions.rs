@@ -29,5 +29,9 @@ pub enum Action {
         save: bool,
     },
     CreateRow,
+    DeleteRow,
+    ResolveDeleteConfirm {
+        confirm: bool,
+    },
     None,
 }

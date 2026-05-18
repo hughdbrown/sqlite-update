@@ -143,6 +143,11 @@ pub fn build_insert_sql(
     Some((sql, params))
 }
 
+pub fn build_delete_sql(table: &str, rowid: i64) -> (String, Vec<SqlValue>) {
+    let sql = format!("DELETE FROM {} WHERE ROWID = ?", quote_ident(table));
+    (sql, vec![SqlValue::Integer(rowid)])
+}
+
 /// Returns None for empty `set` — caller must skip the row.
 pub fn build_update_sql(
     table: &str,
@@ -308,6 +313,13 @@ mod tests {
     #[test]
     fn insert_empty_values_returns_none() {
         assert!(build_insert_sql("u", &[]).is_none());
+    }
+
+    #[test]
+    fn delete_basic() {
+        let (sql, p) = build_delete_sql("users", 7);
+        assert_eq!(sql, "DELETE FROM \"users\" WHERE ROWID = ?");
+        assert_eq!(p, vec![SqlValue::Integer(7)]);
     }
 
     #[test]

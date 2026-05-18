@@ -28,6 +28,7 @@ fn hint_for(app: &App) -> &'static str {
     match &app.modal {
         Modal::TablePicker { .. } => return "↑↓ choose  Enter select  Esc cancel",
         Modal::SavePrompt { .. } => return "S save  D discard  C cancel",
+        Modal::DeleteConfirm { .. } => return "Y delete  N/Esc cancel",
         Modal::Fatal(_) => return "Press any key to exit",
         Modal::None => {}
     }
@@ -37,7 +38,7 @@ fn hint_for(app: &App) -> &'static str {
         Focus::Selector(_) => {
             "Enter to type  Ctrl-←/→ reorder  ←→ next selector  Tab next  Ctrl-Q quit"
         }
-        Focus::Grid { .. } => "←↑→↓ navigate  Enter edit  Tab next  Ctrl-Q quit",
+        Focus::Grid { .. } => "←↑→↓ navigate  Enter edit  Ctrl-D delete  Tab next  Ctrl-Q quit",
         Focus::Button(ButtonId::Save) => "Enter save  Tab next  Ctrl-Q quit",
         Focus::Button(ButtonId::Clear) => "Enter clear all edits  Tab next  Ctrl-Q quit",
         Focus::Button(ButtonId::Exit) => "Enter exit  Tab next  Ctrl-Q quit",
@@ -179,6 +180,22 @@ mod tests {
             values: vec![Value::Text("Bob".into())],
         }];
         assert!(!hint_for(&a).contains("Ctrl-N create row"));
+    }
+
+    #[test]
+    fn grid_focus_hint_includes_ctrl_d() {
+        let mut a = app();
+        a.focus = Focus::Grid { row: 0, col: 0 };
+        assert!(hint_for(&a).contains("Ctrl-D delete"));
+    }
+
+    #[test]
+    fn delete_confirm_modal_shows_y_n_hint() {
+        let mut a = app();
+        a.modal = Modal::DeleteConfirm { rowid: 1 };
+        let h = hint_for(&a);
+        assert!(h.contains("Y delete"));
+        assert!(h.contains("N/Esc cancel"));
     }
 
     #[test]

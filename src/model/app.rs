@@ -21,6 +21,7 @@ pub enum Modal {
     None,
     TablePicker { highlighted: usize },
     SavePrompt { next: SavePromptNext },
+    DeleteConfirm { rowid: i64 },
     Fatal(String),
 }
 
