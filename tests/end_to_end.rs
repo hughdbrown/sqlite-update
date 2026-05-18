@@ -172,6 +172,51 @@ fn e2e_table_switch_with_dirty_prompt_discard() {
 }
 
 #[test]
+fn e2e_create_row_from_filter() {
+    let (db_file, verify_conn) = create_db();
+    let (h, mut app, gen, state) = bootstrap(db_file.path());
+    drain_until(&mut app, &h, &state, &gen, |a| !a.rows.is_empty());
+    assert_eq!(app.rows.len(), 3);
+
+    // Set a filter that matches no existing user.
+    app.focus = Focus::Selector(1); // "name"
+    apply_action(&mut app, Action::EnterEdit, &gen);
+    for c in "Zeke".chars() {
+        apply_action(&mut app, Action::InsertChar(c), &gen);
+    }
+    apply_action(&mut app, Action::CommitEdit, &gen);
+
+    // Fire the filter directly (skipping debounce).
+    let req_id = gen.next();
+    app.latest_filter_req = req_id;
+    h.worker.interrupt.interrupt();
+    h.tx_req
+        .send(DbRequest::FilterQuery {
+            req_id,
+            epoch: app.epoch,
+            table: "users".into(),
+            columns: app.columns.iter().map(|c| c.name.clone()).collect(),
+            selectors: app.selectors.clone(),
+        })
+        .unwrap();
+    drain_until(&mut app, &h, &state, &gen, |a| a.rows.is_empty());
+
+    // Trigger create-row.
+    let fx = apply_action(&mut app, Action::CreateRow, &gen);
+    dispatch(&h, fx);
+    drain_until(&mut app, &h, &state, &gen, |a| a.rows.len() == 1);
+
+    // Verify on disk.
+    let name: String = verify_conn
+        .query_row("SELECT name FROM users WHERE name = 'Zeke'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(name, "Zeke");
+    h.tx_req.send(DbRequest::Shutdown).ok();
+}
+
+#[test]
 fn e2e_save_rollback_preserves_all_rows() {
     let (db_file, verify_conn) = create_db();
     let (h, mut app, gen, state) = bootstrap(db_file.path());

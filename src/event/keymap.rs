@@ -48,6 +48,7 @@ fn translate_modal(app: &App, key: KeyEvent) -> Action {
 fn translate_normal(app: &App, key: KeyEvent) -> Action {
     use Action::*;
     match (key.code, key.modifiers) {
+        (KeyCode::Char('n'), KeyModifiers::CONTROL) => CreateRow,
         (KeyCode::Char('c'), KeyModifiers::CONTROL)
         | (KeyCode::Char('q'), KeyModifiers::CONTROL) => Quit,
         (KeyCode::Tab, KeyModifiers::NONE) => FocusNext,
@@ -188,6 +189,13 @@ mod tests {
         assert_eq!(
             translate(&a, k(KeyCode::Enter, KeyModifiers::NONE)),
             Action::ConfirmModal
+        );
+    }
+    #[test]
+    fn ctrl_n_in_normal_mode_creates_row() {
+        assert_eq!(
+            translate(&app(), k(KeyCode::Char('n'), KeyModifiers::CONTROL)),
+            Action::CreateRow
         );
     }
 }

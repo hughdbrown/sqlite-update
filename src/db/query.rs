@@ -116,6 +116,33 @@ fn to_sql_value(v: &Value) -> SqlValue {
     }
 }
 
+/// Build an INSERT for a single row. Returns None if `values` is empty
+/// (caller should not fire — nothing to insert).
+pub fn build_insert_sql(
+    table: &str,
+    values: &[(String, Value)],
+) -> Option<(String, Vec<SqlValue>)> {
+    if values.is_empty() {
+        return None;
+    }
+    let cols = values
+        .iter()
+        .map(|(c, _)| quote_ident(c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let placeholders = std::iter::repeat_n("?", values.len())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "INSERT INTO {} ({}) VALUES ({})",
+        quote_ident(table),
+        cols,
+        placeholders
+    );
+    let params: Vec<SqlValue> = values.iter().map(|(_, v)| to_sql_value(v)).collect();
+    Some((sql, params))
+}
+
 /// Returns None for empty `set` — caller must skip the row.
 pub fn build_update_sql(
     table: &str,
@@ -254,6 +281,35 @@ mod tests {
         );
         assert!(!sql.contains("AND"));
     }
+    #[test]
+    fn insert_basic() {
+        let (sql, p) = build_insert_sql(
+            "users",
+            &[
+                ("name".into(), Value::Text("Alice".into())),
+                ("age".into(), Value::Integer(30)),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            sql,
+            "INSERT INTO \"users\" (\"name\", \"age\") VALUES (?, ?)"
+        );
+        assert_eq!(
+            p,
+            vec![SqlValue::Text("Alice".into()), SqlValue::Integer(30)]
+        );
+    }
+    #[test]
+    fn insert_with_null_value() {
+        let (_, p) = build_insert_sql("u", &[("note".into(), Value::Null)]).unwrap();
+        assert_eq!(p, vec![SqlValue::Null]);
+    }
+    #[test]
+    fn insert_empty_values_returns_none() {
+        assert!(build_insert_sql("u", &[]).is_none());
+    }
+
     #[test]
     fn update_basic() {
         let r = build_update_sql(

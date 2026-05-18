@@ -32,7 +32,7 @@ fn hint_for(app: &App) -> &'static str {
         Modal::None => {}
     }
     // Normal mode — branch on focus.
-    match app.focus {
+    let focus_hint: &'static str = match app.focus {
         Focus::TablePicker => "Enter open picker  Tab next  Ctrl-Q quit",
         Focus::Selector(_) => {
             "Enter to type  Ctrl-←/→ reorder  ←→ next selector  Tab next  Ctrl-Q quit"
@@ -41,12 +41,26 @@ fn hint_for(app: &App) -> &'static str {
         Focus::Button(ButtonId::Save) => "Enter save  Tab next  Ctrl-Q quit",
         Focus::Button(ButtonId::Clear) => "Enter clear all edits  Tab next  Ctrl-Q quit",
         Focus::Button(ButtonId::Exit) => "Enter exit  Tab next  Ctrl-Q quit",
+    };
+    // Show the create-row hint prominently when eligible.
+    if crate::app_loop::create::is_eligible(app) {
+        return match app.focus {
+            Focus::Grid { .. } | Focus::TablePicker => {
+                "Ctrl-N create row from filter  Tab next  Ctrl-Q quit"
+            }
+            Focus::Selector(_) => {
+                "Enter to type  Ctrl-N create row from filter  Tab next  Ctrl-Q quit"
+            }
+            Focus::Button(_) => focus_hint,
+        };
     }
+    focus_hint
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::request::{ColumnKind, ColumnMeta, Row, Selector, Value};
 
     fn app() -> App {
         App::new("/tmp/x.db".into())
@@ -121,6 +135,50 @@ mod tests {
         let h = hint_for(&a);
         assert!(h.contains("choose"));
         assert!(h.contains("Enter select"));
+    }
+
+    #[test]
+    fn create_row_hint_when_empty_results_with_filter() {
+        let mut a = app();
+        a.current_table = Some("users".into());
+        a.columns = vec![ColumnMeta {
+            name: "name".into(),
+            declared_type: "TEXT".into(),
+            kind: ColumnKind::Text,
+            notnull: false,
+            pk_index: 0,
+        }];
+        a.selectors = vec![Selector {
+            column: "name".into(),
+            kind: ColumnKind::Text,
+            value: Some("Bob".into()),
+        }];
+        a.rows = vec![]; // 0 matches
+        a.focus = Focus::Grid { row: 0, col: 0 };
+        assert!(hint_for(&a).contains("Ctrl-N create row"));
+    }
+
+    #[test]
+    fn no_create_row_hint_when_rows_present() {
+        let mut a = app();
+        a.current_table = Some("users".into());
+        a.columns = vec![ColumnMeta {
+            name: "name".into(),
+            declared_type: "TEXT".into(),
+            kind: ColumnKind::Text,
+            notnull: false,
+            pk_index: 0,
+        }];
+        a.selectors = vec![Selector {
+            column: "name".into(),
+            kind: ColumnKind::Text,
+            value: Some("Bob".into()),
+        }];
+        a.rows = vec![Row {
+            rowid: 1,
+            values: vec![Value::Text("Bob".into())],
+        }];
+        assert!(!hint_for(&a).contains("Ctrl-N create row"));
     }
 
     #[test]

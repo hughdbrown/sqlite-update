@@ -321,7 +321,7 @@ Prepared statements are not cached across saves in v1 (saves are user-initiated 
 | Ctrl-Left / Ctrl-Right | In selector row: swap focused selector left/right; updates grid order. |
 | Enter | On table-picker button: open popup. On grid cell (Text/Integer/Date): enter edit mode. On Save/Clear/Exit buttons: trigger. In edit mode: commit. |
 | Esc | In edit mode: cancel. In popup: close. In confirmation modal: cancel. |
-| Ctrl-N | In edit mode: set Null. |
+| Ctrl-N | In edit mode: set Null on focused cell. In normal mode when current filter returns 0 rows AND at least one selector has a value: create a new row using the selector values, then re-filter so the new row appears as the only result. |
 | Char keys | In selector value or edit mode: insert character. In SavePrompt modal: `S` save, `D` discard, `C` cancel. |
 | Backspace | In selector value or edit mode: delete previous character. |
 | Ctrl-C / Ctrl-Q | Trigger Exit flow (with dirty-confirm if applicable). |
@@ -426,6 +426,7 @@ These are additions the spec makes that the source `prompt.md` did not explicitl
 ## 13.6 Revision history
 
 - **2026-05-18 (initial):** decisions #1–#13 captured; `PAGE_SIZE = 200` / `RESULT_CAP = 100_000` windowed reads with `LoadPage` round-trips.
+- **2026-05-18 (post-v1, constrained INSERT):** added Ctrl-N create-row from filter selectors. Only fires when current filter returns 0 rows and at least one selector has a valid value. Inserts row with the selector values, then re-fires the filter so the new row is the only visible result. NOT NULL violations surface as DB errors in the status bar. Fully arbitrary INSERT and DELETE remain deferred to v1.1+ (see §14).
 - **2026-05-18 (revised):** dropped result paging entirely. `FilterQuery` now returns every matching row in one `FilterResult`. Rationale: complexity of the page cache, in-flight tracking, and `viewport::missing_pages` was disproportionate to the benefit for the expected table sizes; pathological large tables can be filtered by the user. Removed: `LoadPage` request, `PageResult` response, `RESULT_CAP`, `PAGE_SIZE`, `truncated` flag, `pages_in_flight`, `model/viewport.rs`. Added: explicit `EditMode::Cell { rowid }` (no row-index), canonicalized path key, `app_loop/` directory split, `ui/buttons.rs`, mouse support deferred to v1.1.
 
 ## 14. Open items deferred to v1.1+

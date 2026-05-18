@@ -1,4 +1,5 @@
 pub mod buttons;
+pub mod create;
 pub mod edit;
 pub mod focus;
 pub mod response;
@@ -69,6 +70,7 @@ pub fn apply_action(app: &mut App, action: Action, gen: &ReqIdGen) -> Vec<SideEf
         Backspace => edit::backspace(app),
         Press(b) => buttons::press(app, b, gen, &mut fx),
         ResolveSavePrompt { save } => resolve_save_prompt(app, save, gen, &mut fx),
+        CreateRow => create::request_create(app, gen, &mut fx),
     }
     fx
 }

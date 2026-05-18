@@ -28,5 +28,6 @@ pub enum Action {
     ResolveSavePrompt {
         save: bool,
     },
+    CreateRow,
     None,
 }

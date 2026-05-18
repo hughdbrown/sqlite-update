@@ -87,6 +87,31 @@ pub fn apply_db_response(
                 Err(msg) => app.status_msg = Some((msg, StatusLevel::Error)),
             }
         }
+        DbResponse::InsertResult { result, .. } => {
+            match result {
+                Ok(_rowid) => {
+                    // Re-fire the current filter so the new row appears.
+                    if let Some(table) = app.current_table.clone() {
+                        let cols: Vec<String> =
+                            app.columns.iter().map(|c| c.name.clone()).collect();
+                        let req_id = gen.next();
+                        app.latest_filter_req = req_id;
+                        fx.push(SideEffect::DbRequest(DbRequest::FilterQuery {
+                            req_id,
+                            epoch: app.epoch,
+                            table,
+                            columns: cols,
+                            selectors: app.selectors.clone(),
+                        }));
+                        app.status_msg =
+                            Some(("Row created.".into(), crate::model::app::StatusLevel::Info));
+                    }
+                }
+                Err(msg) => {
+                    app.status_msg = Some((msg, crate::model::app::StatusLevel::Error));
+                }
+            }
+        }
         DbResponse::Error { msg, .. } => {
             app.status_msg = Some((msg, StatusLevel::Error));
         }
@@ -205,6 +230,62 @@ mod tests {
         assert!(fx
             .iter()
             .any(|f| matches!(f, SideEffect::DbRequest(DbRequest::LoadSchema { .. }))));
+    }
+
+    #[test]
+    fn insert_ok_refires_filter_and_sets_status() {
+        let mut a = App::new("/tmp/x.db".into());
+        a.current_table = Some("users".into());
+        a.columns = vec![ColumnMeta {
+            name: "id".into(),
+            declared_type: "INTEGER".into(),
+            kind: ColumnKind::Integer,
+            notnull: false,
+            pk_index: 1,
+        }];
+        a.selectors = vec![Selector {
+            column: "id".into(),
+            kind: ColumnKind::Integer,
+            value: Some("42".into()),
+        }];
+        let gen = ReqIdGen::new();
+        let fx = apply_db_response(
+            &mut a,
+            &State::default(),
+            "",
+            DbResponse::InsertResult {
+                req_id: 0,
+                result: Ok(123),
+            },
+            &gen,
+        );
+        assert!(fx
+            .iter()
+            .any(|f| matches!(f, SideEffect::DbRequest(DbRequest::FilterQuery { .. }))));
+        assert!(matches!(
+            a.status_msg,
+            Some((_, crate::model::app::StatusLevel::Info))
+        ));
+    }
+
+    #[test]
+    fn insert_error_sets_error_status() {
+        let mut a = App::new("/tmp/x.db".into());
+        let gen = ReqIdGen::new();
+        let _ = apply_db_response(
+            &mut a,
+            &State::default(),
+            "",
+            DbResponse::InsertResult {
+                req_id: 0,
+                result: Err("NOT NULL constraint failed: users.name".into()),
+            },
+            &gen,
+        );
+        assert!(matches!(
+            a.status_msg,
+            Some((_, crate::model::app::StatusLevel::Error))
+        ));
     }
 
     #[test]

@@ -63,6 +63,13 @@ fn run(conn: Connection, rx: Receiver<DbRequest>, tx: Sender<DbResponse>) {
             } => {
                 handle_save(&tx, &conn, req_id, &table, &edits);
             }
+            DbRequest::Insert {
+                req_id,
+                table,
+                values,
+            } => {
+                handle_insert(&tx, &conn, req_id, &table, &values);
+            }
         }
     }
 }
@@ -159,6 +166,29 @@ fn handle_save(
         req_id,
         result: outcome.map_err(|e| e.to_string()),
     });
+}
+
+fn handle_insert(
+    tx: &Sender<DbResponse>,
+    conn: &Connection,
+    req_id: u64,
+    table: &str,
+    values: &[(String, Value)],
+) {
+    let Some((sql, params)) = query::build_insert_sql(table, values) else {
+        let _ = tx.send(DbResponse::InsertResult {
+            req_id,
+            result: Err("no values to insert".into()),
+        });
+        return;
+    };
+    let params_refs: Vec<&dyn rusqlite::ToSql> =
+        params.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
+    let result = conn
+        .execute(&sql, params_refs.as_slice())
+        .map(|_| conn.last_insert_rowid())
+        .map_err(|e| e.to_string());
+    let _ = tx.send(DbResponse::InsertResult { req_id, result });
 }
 
 fn from_sql_value(v: rusqlite::types::Value) -> Value {

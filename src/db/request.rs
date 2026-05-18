@@ -89,6 +89,11 @@ pub enum DbRequest {
         table: String,
         edits: Vec<RowEdit>,
     },
+    Insert {
+        req_id: u64,
+        table: String,
+        values: Vec<(String, Value)>,
+    },
     Shutdown,
 }
 
@@ -112,6 +117,10 @@ pub enum DbResponse {
     SaveResult {
         req_id: u64,
         result: Result<(), String>,
+    },
+    InsertResult {
+        req_id: u64,
+        result: Result<i64, String>,
     },
     Error {
         req_id: u64,
