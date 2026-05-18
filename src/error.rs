@@ -25,11 +25,13 @@ pub enum DbError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn db_from_rusqlite() {
+    #[test]
+    fn db_from_rusqlite() {
         let e: DbError = rusqlite::Error::QueryReturnedNoRows.into();
         assert!(matches!(e, DbError::Sqlite(_)));
     }
-    #[test] fn display_works() {
+    #[test]
+    fn display_works() {
         let e = AppError::Db(DbError::NoSuchTable("users".into()));
         assert_eq!(e.to_string(), "database error: table \"users\" not found");
     }

@@ -25,6 +25,8 @@ pub enum Action {
     Backspace,
     Press(ButtonId),
     /// Used by the SavePrompt modal to resolve the queued action.
-    ResolveSavePrompt { save: bool },
+    ResolveSavePrompt {
+        save: bool,
+    },
     None,
 }

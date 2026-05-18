@@ -1,10 +1,18 @@
 use crate::model::app::{App, StatusLevel};
-use ratatui::{Frame, layout::Rect, style::{Color, Style}, widgets::Paragraph};
+use ratatui::{
+    layout::Rect,
+    style::{Color, Style},
+    widgets::Paragraph,
+    Frame,
+};
 
 pub fn render(f: &mut Frame, area: Rect, app: &App) {
     let total = app.rows.len();
-    let in_view = if total == 0 { 0 }
-        else { (app.render_rows.saturating_sub(1)).min(total - app.render_start) };
+    let in_view = if total == 0 {
+        0
+    } else {
+        (app.render_rows.saturating_sub(1)).min(total - app.render_start)
+    };
     let dirty = app.dirty.dirty_count();
     let saving = if app.saving { " │ Saving…" } else { "" };
     let base = format!("{in_view} of {total} matches │ {dirty} dirty{saving}");

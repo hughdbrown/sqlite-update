@@ -4,9 +4,13 @@ use crate::model::app::{App, StatusLevel};
 use crate::model::column_order;
 use crate::persist::state::State;
 
-pub fn apply_db_response(app: &mut App, state: &State, state_key: &str,
-    resp: DbResponse, gen: &ReqIdGen) -> Vec<SideEffect>
-{
+pub fn apply_db_response(
+    app: &mut App,
+    state: &State,
+    state_key: &str,
+    resp: DbResponse,
+    gen: &ReqIdGen,
+) -> Vec<SideEffect> {
     let mut fx = Vec::new();
     match resp {
         DbResponse::Tables { tables, .. } => {
@@ -15,13 +19,16 @@ pub fn apply_db_response(app: &mut App, state: &State, state_key: &str,
                 if let Some(t) = app.tables.first().cloned() {
                     app.current_table = Some(t.clone());
                     fx.push(SideEffect::DbRequest(DbRequest::LoadSchema {
-                        req_id: gen.next(), table: t,
+                        req_id: gen.next(),
+                        table: t,
                     }));
                 }
             }
         }
         DbResponse::Schema { table, columns, .. } => {
-            if Some(&table) != app.current_table.as_ref() { return fx; }
+            if Some(&table) != app.current_table.as_ref() {
+                return fx;
+            }
             let n = columns.len();
             app.columns = columns;
             // Apply persisted column order (with reconciliation) if available.
@@ -29,20 +36,34 @@ pub fn apply_db_response(app: &mut App, state: &State, state_key: &str,
                 Some(persisted) => column_order::reconcile(persisted, &app.columns),
                 None => (0..n).collect(),
             };
-            app.selectors = app.columns.iter().map(|c| Selector {
-                column: c.name.clone(), kind: c.kind, value: None,
-            }).collect();
+            app.selectors = app
+                .columns
+                .iter()
+                .map(|c| Selector {
+                    column: c.name.clone(),
+                    kind: c.kind,
+                    value: None,
+                })
+                .collect();
             let col_names: Vec<String> = app.columns.iter().map(|c| c.name.clone()).collect();
             let req_id = gen.next();
             app.latest_filter_req = req_id;
             fx.push(SideEffect::DbRequest(DbRequest::FilterQuery {
-                req_id, epoch: app.epoch,
-                table: table.clone(), columns: col_names,
+                req_id,
+                epoch: app.epoch,
+                table: table.clone(),
+                columns: col_names,
                 selectors: app.selectors.clone(),
             }));
         }
-        DbResponse::FilterResult { req_id, epoch, rows } => {
-            if epoch != app.epoch || req_id < app.latest_filter_req { return fx; }
+        DbResponse::FilterResult {
+            req_id,
+            epoch,
+            rows,
+        } => {
+            if epoch != app.epoch || req_id < app.latest_filter_req {
+                return fx;
+            }
             app.rows = rows;
             app.render_start = 0;
         }
@@ -56,10 +77,10 @@ pub fn apply_db_response(app: &mut App, state: &State, state_key: &str,
                     if let crate::model::app::Modal::SavePrompt { next } = app.modal.clone() {
                         app.modal = crate::model::app::Modal::None;
                         match next {
-                            crate::model::app::SavePromptNext::SwitchTable(t) =>
-                                crate::app_loop::table_switch::do_switch(app, t, gen, &mut fx),
-                            crate::model::app::SavePromptNext::Exit =>
-                                fx.push(SideEffect::Quit),
+                            crate::model::app::SavePromptNext::SwitchTable(t) => {
+                                crate::app_loop::table_switch::do_switch(app, t, gen, &mut fx)
+                            }
+                            crate::model::app::SavePromptNext::Exit => fx.push(SideEffect::Quit),
                         }
                     }
                 }
@@ -78,62 +99,116 @@ mod tests {
     use super::*;
     use crate::model::app::App;
 
-    #[test] fn schema_applies_persisted_order() {
+    #[test]
+    fn schema_applies_persisted_order() {
         let mut a = App::new("/tmp/x.db".into());
         a.current_table = Some("users".into());
         let gen = ReqIdGen::new();
         let mut state = State::default();
-        state.set_order("/tmp/x.db", "users",
-            vec!["email".into(), "id".into(), "name".into()]);
+        state.set_order(
+            "/tmp/x.db",
+            "users",
+            vec!["email".into(), "id".into(), "name".into()],
+        );
         let columns = vec![
-            ColumnMeta { name: "id".into(), declared_type: "INTEGER".into(),
-                kind: ColumnKind::Integer, notnull: true, pk_index: 1 },
-            ColumnMeta { name: "name".into(), declared_type: "TEXT".into(),
-                kind: ColumnKind::Text, notnull: false, pk_index: 0 },
-            ColumnMeta { name: "email".into(), declared_type: "TEXT".into(),
-                kind: ColumnKind::Text, notnull: false, pk_index: 0 },
+            ColumnMeta {
+                name: "id".into(),
+                declared_type: "INTEGER".into(),
+                kind: ColumnKind::Integer,
+                notnull: true,
+                pk_index: 1,
+            },
+            ColumnMeta {
+                name: "name".into(),
+                declared_type: "TEXT".into(),
+                kind: ColumnKind::Text,
+                notnull: false,
+                pk_index: 0,
+            },
+            ColumnMeta {
+                name: "email".into(),
+                declared_type: "TEXT".into(),
+                kind: ColumnKind::Text,
+                notnull: false,
+                pk_index: 0,
+            },
         ];
-        let _ = apply_db_response(&mut a, &state, "/tmp/x.db",
-            DbResponse::Schema { req_id: 1, table: "users".into(), columns }, &gen);
+        let _ = apply_db_response(
+            &mut a,
+            &state,
+            "/tmp/x.db",
+            DbResponse::Schema {
+                req_id: 1,
+                table: "users".into(),
+                columns,
+            },
+            &gen,
+        );
         // Persisted order had email, id, name — schema has id, name, email -> indices [2, 0, 1]
         assert_eq!(a.order, vec![2, 0, 1]);
     }
 
-    #[test] fn stale_filter_result_is_dropped() {
+    #[test]
+    fn stale_filter_result_is_dropped() {
         let mut a = App::new("/tmp/x.db".into());
         a.current_table = Some("users".into());
         a.latest_filter_req = 5;
         let gen = ReqIdGen::new();
-        let _ = apply_db_response(&mut a, &State::default(), "",
-            DbResponse::FilterResult { req_id: 3, epoch: 0,
-                rows: vec![Row { rowid: 1, values: vec![] }] }, &gen);
+        let _ = apply_db_response(
+            &mut a,
+            &State::default(),
+            "",
+            DbResponse::FilterResult {
+                req_id: 3,
+                epoch: 0,
+                rows: vec![Row {
+                    rowid: 1,
+                    values: vec![],
+                }],
+            },
+            &gen,
+        );
         assert!(a.rows.is_empty(), "stale result must be ignored");
     }
 
-    #[test] fn save_ok_with_save_prompt_auto_resolves_switch() {
+    #[test]
+    fn save_ok_with_save_prompt_auto_resolves_switch() {
         let mut a = App::new("/tmp/x.db".into());
         a.tables = vec!["users".into(), "zz_notes".into()];
         a.current_table = Some("users".into());
-        a.columns = vec![
-            ColumnMeta { name: "id".into(), declared_type: "INTEGER".into(),
-                kind: ColumnKind::Integer, notnull: true, pk_index: 1 },
-        ];
+        a.columns = vec![ColumnMeta {
+            name: "id".into(),
+            declared_type: "INTEGER".into(),
+            kind: ColumnKind::Integer,
+            notnull: true,
+            pk_index: 1,
+        }];
         a.order = vec![0];
         a.saving = true;
         a.modal = crate::model::app::Modal::SavePrompt {
             next: crate::model::app::SavePromptNext::SwitchTable("zz_notes".into()),
         };
         let gen = ReqIdGen::new();
-        let fx = apply_db_response(&mut a, &State::default(), "",
-            DbResponse::SaveResult { req_id: 0, result: Ok(()) }, &gen);
+        let fx = apply_db_response(
+            &mut a,
+            &State::default(),
+            "",
+            DbResponse::SaveResult {
+                req_id: 0,
+                result: Ok(()),
+            },
+            &gen,
+        );
         assert!(!a.saving);
         assert_eq!(a.current_table.as_deref(), Some("zz_notes"));
         assert_eq!(a.modal, crate::model::app::Modal::None);
-        assert!(fx.iter().any(|f| matches!(f,
-            SideEffect::DbRequest(DbRequest::LoadSchema { .. }))));
+        assert!(fx
+            .iter()
+            .any(|f| matches!(f, SideEffect::DbRequest(DbRequest::LoadSchema { .. }))));
     }
 
-    #[test] fn save_error_preserves_dirty_and_modal() {
+    #[test]
+    fn save_error_preserves_dirty_and_modal() {
         let mut a = App::new("/tmp/x.db".into());
         a.saving = true;
         a.dirty.set(1, 0, Value::Text("X".into()));
@@ -141,12 +216,22 @@ mod tests {
             next: crate::model::app::SavePromptNext::Exit,
         };
         let gen = ReqIdGen::new();
-        let fx = apply_db_response(&mut a, &State::default(), "",
-            DbResponse::SaveResult { req_id: 0, result: Err("constraint failed".into()) },
-            &gen);
+        let fx = apply_db_response(
+            &mut a,
+            &State::default(),
+            "",
+            DbResponse::SaveResult {
+                req_id: 0,
+                result: Err("constraint failed".into()),
+            },
+            &gen,
+        );
         assert!(!a.saving);
         assert_eq!(a.dirty.dirty_count(), 1);
-        assert!(matches!(a.modal, crate::model::app::Modal::SavePrompt { .. }));
+        assert!(matches!(
+            a.modal,
+            crate::model::app::Modal::SavePrompt { .. }
+        ));
         assert!(fx.is_empty());
     }
 }

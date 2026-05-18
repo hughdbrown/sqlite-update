@@ -22,7 +22,11 @@ pub fn spawn(conn: Connection) -> WorkerHandles {
         .name("sqlite-worker".to_string())
         .spawn(move || run(conn, rx_req, tx_resp))
         .expect("spawn worker thread");
-    WorkerHandles { tx_req, rx_resp, worker: Worker { handle, interrupt } }
+    WorkerHandles {
+        tx_req,
+        rx_resp,
+        worker: Worker { handle, interrupt },
+    }
 }
 
 fn run(conn: Connection, rx: Receiver<DbRequest>, tx: Sender<DbResponse>) {
@@ -30,40 +34,74 @@ fn run(conn: Connection, rx: Receiver<DbRequest>, tx: Sender<DbResponse>) {
         match req {
             DbRequest::Shutdown => break,
             DbRequest::ListTables { req_id } => {
-                send_result(&tx, req_id, schema::list_tables(&conn),
-                    |tables| DbResponse::Tables { req_id, tables });
+                send_result(&tx, req_id, schema::list_tables(&conn), |tables| {
+                    DbResponse::Tables { req_id, tables }
+                });
             }
             DbRequest::LoadSchema { req_id, table } => {
-                send_result(&tx, req_id, schema::table_info(&conn, &table),
-                    |columns| DbResponse::Schema { req_id, table, columns });
+                send_result(&tx, req_id, schema::table_info(&conn, &table), |columns| {
+                    DbResponse::Schema {
+                        req_id,
+                        table,
+                        columns,
+                    }
+                });
             }
-            DbRequest::FilterQuery { req_id, epoch, table, columns, selectors } => {
+            DbRequest::FilterQuery {
+                req_id,
+                epoch,
+                table,
+                columns,
+                selectors,
+            } => {
                 handle_filter(&tx, &conn, req_id, epoch, &table, &columns, &selectors);
             }
-            DbRequest::Save { req_id, table, edits } => {
+            DbRequest::Save {
+                req_id,
+                table,
+                edits,
+            } => {
                 handle_save(&tx, &conn, req_id, &table, &edits);
             }
         }
     }
 }
 
-fn send_result<T>(tx: &Sender<DbResponse>, req_id: u64,
-    result: rusqlite::Result<T>, ok: impl FnOnce(T) -> DbResponse)
-{
+fn send_result<T>(
+    tx: &Sender<DbResponse>,
+    req_id: u64,
+    result: rusqlite::Result<T>,
+    ok: impl FnOnce(T) -> DbResponse,
+) {
     let resp = match result {
         Ok(v) => ok(v),
-        Err(e) => DbResponse::Error { req_id, msg: e.to_string() },
+        Err(e) => DbResponse::Error {
+            req_id,
+            msg: e.to_string(),
+        },
     };
     let _ = tx.send(resp);
 }
 
-fn handle_filter(tx: &Sender<DbResponse>, conn: &Connection,
-    req_id: u64, epoch: u64, table: &str, columns: &[String], selectors: &[Selector])
-{
+fn handle_filter(
+    tx: &Sender<DbResponse>,
+    conn: &Connection,
+    req_id: u64,
+    epoch: u64,
+    table: &str,
+    columns: &[String],
+    selectors: &[Selector],
+) {
     let (sql, params) = query::build_filter_sql(table, columns, selectors);
     let mut stmt = match conn.prepare(&sql) {
         Ok(s) => s,
-        Err(e) => { let _ = tx.send(DbResponse::Error { req_id, msg: e.to_string() }); return; }
+        Err(e) => {
+            let _ = tx.send(DbResponse::Error {
+                req_id,
+                msg: e.to_string(),
+            });
+            return;
+        }
     };
     let params_refs: Vec<&dyn rusqlite::ToSql> =
         params.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
@@ -78,15 +116,30 @@ fn handle_filter(tx: &Sender<DbResponse>, conn: &Connection,
         Ok(Row { rowid, values })
     });
     match rows_iter.and_then(|it| it.collect::<rusqlite::Result<Vec<Row>>>()) {
-        Ok(rows) => { let _ = tx.send(DbResponse::FilterResult { req_id, epoch, rows }); }
+        Ok(rows) => {
+            let _ = tx.send(DbResponse::FilterResult {
+                req_id,
+                epoch,
+                rows,
+            });
+        }
         Err(e) if is_interrupt(&e) => {} // silent on cancellation
-        Err(e) => { let _ = tx.send(DbResponse::Error { req_id, msg: e.to_string() }); }
+        Err(e) => {
+            let _ = tx.send(DbResponse::Error {
+                req_id,
+                msg: e.to_string(),
+            });
+        }
     }
 }
 
-fn handle_save(tx: &Sender<DbResponse>, conn: &Connection,
-    req_id: u64, table: &str, edits: &[RowEdit])
-{
+fn handle_save(
+    tx: &Sender<DbResponse>,
+    conn: &Connection,
+    req_id: u64,
+    table: &str,
+    edits: &[RowEdit],
+) {
     let outcome = (|| -> rusqlite::Result<()> {
         conn.execute_batch("BEGIN IMMEDIATE")?;
         for edit in edits {
@@ -96,21 +149,25 @@ fn handle_save(tx: &Sender<DbResponse>, conn: &Connection,
             let params_refs: Vec<&dyn rusqlite::ToSql> =
                 params.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
             if let Err(e) = conn.execute(&sql, params_refs.as_slice()) {
-                let _ = conn.execute_batch("ROLLBACK"); return Err(e);
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(e);
             }
         }
         conn.execute_batch("COMMIT")
     })();
     let _ = tx.send(DbResponse::SaveResult {
-        req_id, result: outcome.map_err(|e| e.to_string()),
+        req_id,
+        result: outcome.map_err(|e| e.to_string()),
     });
 }
 
 fn from_sql_value(v: rusqlite::types::Value) -> Value {
     use rusqlite::types::Value as V;
     match v {
-        V::Null => Value::Null, V::Integer(i) => Value::Integer(i),
-        V::Real(f) => Value::Real(f), V::Text(s) => Value::Text(s),
+        V::Null => Value::Null,
+        V::Integer(i) => Value::Integer(i),
+        V::Real(f) => Value::Real(f),
+        V::Text(s) => Value::Text(s),
         V::Blob(b) => Value::Blob(b.len()),
     }
 }

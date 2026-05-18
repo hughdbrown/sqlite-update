@@ -1,5 +1,10 @@
-pub mod buttons; pub mod grid; pub mod header;
-pub mod layout; pub mod modals; pub mod selectors; pub mod status;
+pub mod buttons;
+pub mod grid;
+pub mod header;
+pub mod layout;
+pub mod modals;
+pub mod selectors;
+pub mod status;
 
 use crate::model::app::App;
 use ratatui::Frame;
@@ -17,9 +22,9 @@ pub fn render(f: &mut Frame, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::{backend::TestBackend, Terminal};
     use crate::db::request::*;
     use crate::model::app::App;
+    use ratatui::{backend::TestBackend, Terminal};
 
     fn render_to_string(app: &App, w: u16, h: u16) -> String {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
@@ -40,42 +45,69 @@ mod tests {
         a.tables = vec!["users".into()];
         a.current_table = Some("users".into());
         a.columns = vec![
-            ColumnMeta { name: "id".into(), declared_type: "INTEGER".into(),
-                kind: ColumnKind::Integer, notnull: true, pk_index: 1 },
-            ColumnMeta { name: "name".into(), declared_type: "TEXT".into(),
-                kind: ColumnKind::Text, notnull: false, pk_index: 0 },
+            ColumnMeta {
+                name: "id".into(),
+                declared_type: "INTEGER".into(),
+                kind: ColumnKind::Integer,
+                notnull: true,
+                pk_index: 1,
+            },
+            ColumnMeta {
+                name: "name".into(),
+                declared_type: "TEXT".into(),
+                kind: ColumnKind::Text,
+                notnull: false,
+                pk_index: 0,
+            },
         ];
         a.order = vec![0, 1];
         a.selectors = vec![
-            Selector { column: "id".into(), kind: ColumnKind::Integer, value: None },
-            Selector { column: "name".into(), kind: ColumnKind::Text, value: None },
+            Selector {
+                column: "id".into(),
+                kind: ColumnKind::Integer,
+                value: None,
+            },
+            Selector {
+                column: "name".into(),
+                kind: ColumnKind::Text,
+                value: None,
+            },
         ];
         a.rows = vec![
-            Row { rowid: 1, values: vec![Value::Integer(1), Value::Text("Alice".into())] },
-            Row { rowid: 2, values: vec![Value::Integer(2), Value::Null] },
+            Row {
+                rowid: 1,
+                values: vec![Value::Integer(1), Value::Text("Alice".into())],
+            },
+            Row {
+                rowid: 2,
+                values: vec![Value::Integer(2), Value::Null],
+            },
         ];
         a.render_rows = 5;
         a
     }
 
-    #[test] fn empty_app_renders_placeholder() {
+    #[test]
+    fn empty_app_renders_placeholder() {
         let out = render_to_string(&App::new("/tmp/x.db".into()), 60, 20);
         assert!(out.contains("(no table)"), "{out}");
         assert!(out.contains("0 of 0 matches"));
         assert!(out.contains("0 dirty"));
     }
-    #[test] fn populated_app_shows_rows_and_null() {
+    #[test]
+    fn populated_app_shows_rows_and_null() {
         let out = render_to_string(&populated(), 60, 20);
         assert!(out.contains("Table: users"));
         assert!(out.contains("Alice"));
         assert!(out.contains("NULL"));
         assert!(out.contains("of 2 matches"));
     }
-    #[test] fn dirty_count_shows_in_status() {
+    #[test]
+    fn dirty_count_shows_in_status() {
         let mut a = populated();
         a.dirty.set(1, 1, Value::Text("Alicia".into()));
         let out = render_to_string(&a, 60, 20);
         assert!(out.contains("1 dirty"));
-        assert!(out.contains("Alicia"));   // dirty value rendered
+        assert!(out.contains("Alicia")); // dirty value rendered
     }
 }
