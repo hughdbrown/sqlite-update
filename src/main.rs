@@ -1,6 +1,3 @@
-mod db;
-mod error;
-
 use clap::Parser;
 use std::path::PathBuf;
 
