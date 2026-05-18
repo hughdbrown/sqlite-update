@@ -10,7 +10,7 @@ A terminal application for interactively editing rows of a sqlite database. The 
 
 ## 2. Scope and non-goals
 
-**In scope (v1):**
+**In scope (v1, including post-v1 additions through 2026-05-18):**
 - Open an existing sqlite database file passed on the command line.
 - Read schema for all tables.
 - Edit rows of one table at a time.
@@ -19,9 +19,12 @@ A terminal application for interactively editing rows of a sqlite database. The 
 - Save (transactional UPDATE), Clear (drop unsaved edits), Exit.
 - Reorder columns interactively; persist ordering per (DB file, table) to `~/.config/sqlite-update/state.json`.
 - NULL handling (display + explicit set).
+- **Context-sensitive help bar** at the bottom of the screen.
+- **Ctrl-N create row** from current filter selector values (only when filter returns 0 rows).
+- **Ctrl-D delete focused row** (with confirmation when the row has unsaved edits).
 
 **Out of scope (v1):**
-- INSERT and DELETE.
+- Arbitrary INSERT (beyond Ctrl-N create-from-filter) and arbitrary DELETE (beyond Ctrl-D focused-row delete).
 - BLOB and REAL editing (read-only, displayed).
 - Tables WITHOUT ROWID, virtual tables.
 - Multi-table joins or views.
@@ -79,6 +82,8 @@ pub enum DbRequest {
         table: String, columns: Vec<String>, selectors: Vec<Selector>,
     },
     Save { req_id: u64, table: String, edits: Vec<RowEdit> },
+    Insert { req_id: u64, table: String, values: Vec<(String, Value)> },
+    Delete { req_id: u64, table: String, rowid: i64 },
     Shutdown,
 }
 
@@ -88,6 +93,10 @@ pub enum DbResponse {
     /// One-shot full result for a filter query — all matching rows in memory.
     FilterResult { req_id: u64, epoch: u64, rows: Vec<Row> },
     SaveResult { req_id: u64, result: Result<(), String> },
+    /// Returns the new ROWID on success.
+    InsertResult { req_id: u64, result: Result<i64, String> },
+    /// Echoes rowid back so the UI can clean up its dirty-map entry on success.
+    DeleteResult { req_id: u64, rowid: i64, result: Result<(), String> },
     Error { req_id: u64, msg: String },
 }
 ```
@@ -142,20 +151,23 @@ src/
     column_order.rs   # reorder + reconcile against schema
   app_loop/
     mod.rs            # SideEffect enum, top-level dispatch
-    focus.rs          # focus_next/prev, move_in_focus, render-window clamp
-    edit.rs           # start_edit, commit_edit, parse_for_kind, set_edit_null, insert/backspace
     buttons.rs        # press_button (Save/Clear/Exit)
-    table_switch.rs   # switch_table (resets state, bumps epoch)
+    create.rs         # Ctrl-N: request_create, is_eligible (post-v1)
+    delete.rs         # Ctrl-D: request_delete, resolve_confirm (post-v1)
+    edit.rs           # start_edit, commit_edit, parse_for_kind, set_edit_null, insert/backspace
+    focus.rs          # focus_next/prev, move_in_focus, render-window clamp
     response.rs       # apply_db_response (testable seam mirroring apply_action)
+    table_switch.rs   # switch_table (resets state, bumps epoch)
   ui/
     mod.rs            # top-level render dispatch
-    layout.rs         # compute Rect layout
-    header.rs         # "sqlite-update — <db_path>" + current table
-    selectors.rs      # filter selector row + horizontal scroll
-    grid.rs           # data grid with dirty highlight, NULL marker, edit cursor
     buttons.rs        # Save / Clear / Exit button row
+    grid.rs           # data grid with dirty highlight, NULL marker, edit cursor
+    header.rs         # "sqlite-update — <db_path>" + current table
+    help.rs           # context-sensitive keypress hint bar (post-v1)
+    layout.rs         # compute Rect layout (6 zones: header, selectors, grid, buttons, status, help)
+    modals.rs         # table picker popup, save-prompt, delete-confirm, fatal-error
+    selectors.rs      # filter selector row + horizontal scroll
     status.rs         # bottom bar: match count, dirty count, errors
-    modals.rs         # table picker popup, save-prompt, fatal-error
   event/
     mod.rs
     actions.rs        # high-level Action enum
@@ -247,6 +259,19 @@ pub enum EditMode {
 - Explicit NULL: `Ctrl+N` in edit mode sets `Value::Null`.
 - Empty string commit: TEXT → `Value::Text(String::new())`; INTEGER → `Value::Integer(0)`. (Distinct from Null.)
 
+### 7.4.1 Modal variants (updated post-v1)
+
+```rust
+pub enum Modal {
+    None,
+    TablePicker { highlighted: usize },
+    SavePrompt { next: SavePromptNext },
+    /// Confirms DELETE on a row that has unsaved dirty edits.
+    DeleteConfirm { rowid: i64 },
+    Fatal(String),
+}
+```
+
 ### 7.5 Result rows
 
 All matching rows for the current filter are held in memory:
@@ -321,12 +346,15 @@ Prepared statements are not cached across saves in v1 (saves are user-initiated 
 | Ctrl-Left / Ctrl-Right | In selector row: swap focused selector left/right; updates grid order. |
 | Enter | On table-picker button: open popup. On grid cell (Text/Integer/Date): enter edit mode. On Save/Clear/Exit buttons: trigger. In edit mode: commit. |
 | Esc | In edit mode: cancel. In popup: close. In confirmation modal: cancel. |
-| Ctrl-N | In edit mode: set Null on focused cell. In normal mode when current filter returns 0 rows AND at least one selector has a value: create a new row using the selector values, then re-filter so the new row appears as the only result. |
+| Ctrl-N | In edit mode: set Null on focused cell. **In normal mode when current filter returns 0 rows AND at least one selector has a parseable value:** create a new row using the selector values, then re-fire the filter so the new row appears as the only match. |
+| Ctrl-D | **In normal mode with focus on a grid cell:** delete that row. If the row has unsaved dirty edits, prompts `Delete row N with unsaved edits? [Y]es [N]o` first. After deletion, re-fires current filter and clamps focus if it now points past the end. |
 | Char keys | In selector value or edit mode: insert character. In SavePrompt modal: `S` save, `D` discard, `C` cancel. |
 | Backspace | In selector value or edit mode: delete previous character. |
 | Ctrl-C / Ctrl-Q | Trigger Exit flow (with dirty-confirm if applicable). |
 
 Mouse support is deferred to v1.1 (see §14). v1 is keyboard-only.
+
+A context-sensitive **help bar** at the very bottom of the screen shows the keypresses available in the current state. Precedence: edit mode → modal → focus. See §10.
 
 ## 10. UI layout
 
@@ -344,12 +372,13 @@ Mouse support is deferred to v1.1 (see §14). v1 is keyboard-only.
 │  ...                                                   │  <- grid (flexes)
 ├────────────────────────────────────────────────────────┤
 │ [ Save ] [ Clear ] [ Exit ]                            │  <- buttons (1 line + 1 border)
-│ 3 of 1,204 matches │ 0 dirty │                         │  <- status bar (1 line)
+│ 2 of 3 matches │ 0 dirty                               │  <- status bar (1 line)
+│ ←↑→↓ navigate  Enter edit  Ctrl-D delete  ...          │  <- help bar (1 line, dim)
 └────────────────────────────────────────────────────────┘
 ```
 
 Resize rules (per spec):
-- Header, selector row, button row, status bar: fixed height. Never shrink.
+- Header, selector row, button row, status bar, **help bar**: fixed height. Never shrink.
 - Grid: takes all remaining vertical space.
 - If selectors do not fit horizontally: a horizontal scrollbar appears within the selector zone; the grid scrolls in lock-step (same column order, same horizontal offset).
 
@@ -428,10 +457,14 @@ These are additions the spec makes that the source `prompt.md` did not explicitl
 - **2026-05-18 (initial):** decisions #1–#13 captured; `PAGE_SIZE = 200` / `RESULT_CAP = 100_000` windowed reads with `LoadPage` round-trips.
 - **2026-05-18 (post-v1, constrained INSERT):** added Ctrl-N create-row from filter selectors. Only fires when current filter returns 0 rows and at least one selector has a valid value. Inserts row with the selector values, then re-fires the filter so the new row is the only visible result. NOT NULL violations surface as DB errors in the status bar. Fully arbitrary INSERT and DELETE remain deferred to v1.1+ (see §14).
 - **2026-05-18 (revised):** dropped result paging entirely. `FilterQuery` now returns every matching row in one `FilterResult`. Rationale: complexity of the page cache, in-flight tracking, and `viewport::missing_pages` was disproportionate to the benefit for the expected table sizes; pathological large tables can be filtered by the user. Removed: `LoadPage` request, `PageResult` response, `RESULT_CAP`, `PAGE_SIZE`, `truncated` flag, `pages_in_flight`, `model/viewport.rs`. Added: explicit `EditMode::Cell { rowid }` (no row-index), canonicalized path key, `app_loop/` directory split, `ui/buttons.rs`, mouse support deferred to v1.1.
+- **2026-05-18 (post-v1, help bar):** added context-sensitive keypress hint bar as a 1-line zone at the very bottom of the screen, below status. Layout grew from 5 to 6 zones. Hint content adapts to current edit/modal/focus.
+- **2026-05-18 (post-v1, constrained INSERT):** added Ctrl-N create-row from filter selectors. Only fires when current filter returns 0 rows and at least one selector has a parseable value. Inserts row with the selector values, then re-fires the filter so the new row is the only visible result. NOT NULL violations surface as DB errors in the status bar.
+- **2026-05-18 (post-v1, focused-row DELETE):** added Ctrl-D delete-focused-row. Immediate when the row is clean; opens `Modal::DeleteConfirm { rowid }` first when the row has unsaved dirty edits. After deletion, dirty entry for that ROWID is dropped, current filter is re-fired, and `Focus::Grid { row }` is clamped if `row >= app.rows.len()` (falls back to `Focus::TablePicker` when empty).
 
 ## 14. Open items deferred to v1.1+
 
-- INSERT and DELETE.
+- **Arbitrary INSERT** beyond Ctrl-N create-from-filter (e.g., insert a row from scratch without pre-populating via filter selectors).
+- **Arbitrary DELETE** beyond Ctrl-D focused-row delete (e.g., multi-row delete, "delete all matching" command).
 - BLOB / REAL editing.
 - WITHOUT ROWID tables (require composite-PK identification).
 - Filtering by NULL (e.g., a "null" sentinel mode on selectors).
