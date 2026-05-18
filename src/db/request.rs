@@ -37,7 +37,7 @@ pub struct Row { pub rowid: i64, pub values: Vec<Value> }
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowEdit { pub rowid: i64, pub set: Vec<(String, Value)> }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum DbRequest {
     ListTables { req_id: u64 },
     LoadSchema { req_id: u64, table: String },
