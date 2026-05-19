@@ -45,12 +45,11 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
         std::iter::once(ratatui::layout::Constraint::Length(7))
             .chain(cols.iter().map(|_| ratatui::layout::Constraint::Min(8)))
             .collect();
-    f.render_widget(
-        Table::new(rows, widths)
-            .header(header)
-            .block(Block::default().borders(Borders::ALL)),
-        area,
-    );
+    let mut block = Block::default().borders(Borders::ALL);
+    if matches!(app.focus, Focus::Grid { .. }) {
+        block = block.border_style(Style::default().fg(Color::Red));
+    }
+    f.render_widget(Table::new(rows, widths).header(header).block(block), area);
 }
 
 fn render_value(v: &Value) -> String {
@@ -69,5 +68,38 @@ fn value_style(v: &Value) -> Style {
             .add_modifier(Modifier::DIM)
     } else {
         Style::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::app::App;
+    use ratatui::{backend::TestBackend, layout::Rect, Terminal};
+
+    fn render_grid_with_focus(focus_set: bool) -> ratatui::buffer::Buffer {
+        let mut a = App::new("/tmp/x.db".into());
+        if focus_set {
+            a.focus = Focus::Grid { row: 0, col: 0 };
+        } else {
+            a.focus = Focus::TablePicker;
+        }
+        let mut t = Terminal::new(TestBackend::new(40, 10)).unwrap();
+        t.draw(|f| render(f, Rect::new(0, 0, 40, 8), &a)).unwrap();
+        t.backend().buffer().clone()
+    }
+
+    #[test]
+    fn border_is_red_when_focused() {
+        let buf = render_grid_with_focus(true);
+        let cell = buf.cell((0, 0)).unwrap();
+        assert_eq!(cell.fg, ratatui::style::Color::Red);
+    }
+
+    #[test]
+    fn border_is_default_when_unfocused() {
+        let buf = render_grid_with_focus(false);
+        let cell = buf.cell((0, 0)).unwrap();
+        assert_ne!(cell.fg, ratatui::style::Color::Red);
     }
 }
